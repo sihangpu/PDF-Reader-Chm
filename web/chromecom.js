@@ -33,6 +33,7 @@ if (typeof PDFJSDev === "undefined" || !PDFJSDev.test("CHROME")) {
 }
 
 let inPageLoading = false;
+let inPageStandalone = false;
 
 (function rewriteUrlClosure() {
   // Run this code outside DOMContentLoaded to make sure that the URL
@@ -41,6 +42,8 @@ let inPageLoading = false;
   const m = /(?:^|&)file=([^&]*)/.exec(queryString);
   // Set by contentscript.js when it provides the PDF data itself.
   inPageLoading = /(?:^|&)inpage=1(?:&|$)/.test(queryString);
+  inPageStandalone =
+    inPageLoading && /(?:^|&)standalone=1(?:&|$)/.test(queryString);
   let defaultUrl = m ? decodeURIComponent(m[1]) : "";
   if (!defaultUrl && queryString.startsWith("DNR:")) {
     // Redirected via DNR, see registerPdfRedirectRule in pdfHandler.js.
@@ -57,6 +60,13 @@ let inPageLoading = false;
 let viewerApp = { initialized: false };
 function initCom(app) {
   viewerApp = app;
+
+  if (inPageStandalone) {
+    // The viewer is hosted in a full-page iframe by contentscript.js for a
+    // top-level PDF tab, so browser Back/Forward should still navigate PDF
+    // history just like in a standalone tab.
+    viewerApp._isInPageStandalone = true;
+  }
 
   // Ensure that PDFViewerApplication.initialBookmark reflects the current hash,
   // in case the URL rewrite above results in a different hash.

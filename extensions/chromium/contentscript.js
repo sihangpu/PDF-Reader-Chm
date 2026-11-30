@@ -295,8 +295,14 @@ async function renderPdfDocInPage() {
     return;
   }
   const viewerOrigin = new URL(VIEWER_URL).origin;
+  const standalone = window === window.top ? "&standalone=1" : "";
   const iframe = showViewerFrame(
-    VIEWER_URL + "?inpage=1&file=" + encodeURIComponent(pdfUrl) + hash
+    VIEWER_URL +
+      "?inpage=1" +
+      standalone +
+      "&file=" +
+      encodeURIComponent(pdfUrl) +
+      hash
   );
   window.addEventListener("message", function onMessage(event) {
     if (

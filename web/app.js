@@ -805,7 +805,10 @@ const PDFViewerApplication = {
 
     // The browsing history is only enabled when the viewer is standalone,
     // i.e. not when it is embedded in a web page.
-    if (!this.isViewerEmbedded && !AppOptions.get("disableHistory")) {
+    if (
+      (!this.isViewerEmbedded || this._isInPageStandalone) &&
+      !AppOptions.get("disableHistory")
+    ) {
       this.pdfHistory = new PDFHistory({
         linkService,
         eventBus,
