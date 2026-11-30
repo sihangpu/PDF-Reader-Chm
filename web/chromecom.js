@@ -308,6 +308,56 @@ function setReferer(url, callback) {
   }
 }
 
+// HTTP statuses that typically indicate that the server wants something from
+// the user first (log in, pass a "verify you are human" page, slow down, ...).
+const RECOVERABLE_STATUSES = new Set([0, 401, 403, 407, 429, 503]);
+// Time window in which a second failure for the same URL is considered to be
+// caused by the previous recovery attempt, to avoid redirect loops.
+const RECOVERY_WINDOW_MS = 60000;
+
+/**
+ * Called when an http(s) PDF failed to load in the viewer. The extension
+ * cannot see the response that the browser received for the original
+ * navigation, so the viewer has to request the file again. When that second
+ * request is rejected (e.g. because the server serves an interstitial page that
+ * the user has to complete first) we hand the URL back to the browser:
+ *  1. First failure: navigate to the original URL. If the server serves an
+ *     interstitial page, the user sees and completes it in the normal page.
+ *     Once the server returns the PDF, the extension takes over again.
+ *  2. Repeated failure shortly after: open the PDF in Chrome's built-in viewer
+ *     for this tab, so that the user is never left with an unusable page.
+ */
+function recoverFromFailedLoad(url, reason) {
+  const name = reason?.name;
+  const isRecoverable =
+    name === "InvalidPDFException" ||
+    name === "UnknownErrorException" ||
+    (name === "ResponseException" &&
+      !reason.missing &&
+      RECOVERABLE_STATUSES.has(reason.status));
+  if (!isRecoverable) {
+    return;
+  }
+  const key = "pdfjs-recovery:" + url;
+  let lastAttempt = 0;
+  try {
+    lastAttempt = +sessionStorage.getItem(key) || 0;
+    sessionStorage.setItem(key, String(Date.now()));
+  } catch {}
+
+  if (Date.now() - lastAttempt > RECOVERY_WINDOW_MS) {
+    console.warn(`PDF load failed (${reason.message}), retrying via browser.`);
+    location.replace(url + location.hash);
+    return;
+  }
+  console.warn(`PDF load failed again, using the built-in viewer for ${url}`);
+  ChromeCom.request("openNatively", { url }, function (ok) {
+    if (ok) {
+      location.replace(url + location.hash);
+    }
+  });
+}
+
 /**
  * This "should" really extend the `BaseDownloadManager` class,
  * however doing it this way instead reduces code duplication.
@@ -426,7 +476,24 @@ class ExternalServices extends BaseExternalServices {
     ChromeCom.resolvePDFFile(
       AppOptions.get("defaultUrl"),
       function (url, length, originalUrl) {
-        viewerApp.open({ url, length, originalUrl });
+        const isHttp = /^https?:/i.test(url);
+        viewerApp
+          .open({
+            url,
+            length,
+            originalUrl,
+            // The viewer runs on the chrome-extension:// origin, so without
+            // this flag the browser omits the site's cookies. Sites that sit
+            // behind a login or an anti-bot gateway (e.g. Cloudflare on
+            // eprint.iacr.org) then answer with an HTML page instead of the
+            // PDF, although the user's own navigation to it succeeded.
+            withCredentials: isHttp,
+          })
+          .catch(reason => {
+            if (isHttp) {
+              recoverFromFailedLoad(url, reason);
+            }
+          });
       }
     );
   }

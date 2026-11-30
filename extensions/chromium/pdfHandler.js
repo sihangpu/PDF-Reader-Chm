@@ -361,8 +361,78 @@ chrome.runtime.onMessage.addListener(function (message, sender, sendResponse) {
     return undefined;
   }
   if (message && message.action === "canRequestBody") {
-    sendResponse(canRequestBody(sender.tab.id, sender.frameId));
-    return undefined;
+    const tabId = sender.tab.id;
+    if (!canRequestBody(tabId, sender.frameId)) {
+      sendResponse(false);
+      return undefined;
+    }
+    // Respond false if the user was sent to Chrome's built-in viewer for this
+    // URL by allowNativeViewerInTab, so that contentscript.js leaves it alone.
+    isNativeViewerAllowed(tabId, sender.url).then(
+      allowed => sendResponse(!allowed),
+      () => sendResponse(true)
+    );
+    return true;
+  }
+  if (message && message.action === "openNatively") {
+    allowNativeViewerInTab(sender.tab?.id, message.data?.url).then(
+      () => sendResponse(true),
+      e => {
+        console.error("Failed to allow the native PDF viewer:", e);
+        sendResponse(false);
+      }
+    );
+    return true;
   }
   return undefined;
+});
+
+// Session rule IDs used by allowNativeViewerInTab are NATIVE_VIEWER_RULE_BASE +
+// tabId. preserve-referer.js uses random IDs, so a collision is very unlikely.
+var NATIVE_VIEWER_RULE_BASE = 0x40000000;
+
+/**
+ * Lets the given URL be handled by Chrome's built-in PDF viewer in one tab.
+ * Used as a last resort when the PDF cannot be fetched by the extension.
+ */
+async function allowNativeViewerInTab(tabId, url) {
+  if (typeof tabId !== "number" || tabId < 0 || !/^https?:/i.test(url || "")) {
+    throw new Error("Invalid openNatively request.");
+  }
+  const id = NATIVE_VIEWER_RULE_BASE + tabId;
+  const escaped = url.split("#")[0].replaceAll(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  await chrome.declarativeNetRequest.updateSessionRules({
+    removeRuleIds: [id],
+    addRules: [
+      {
+        id,
+        // Higher than every rule registered by registerPdfRedirectRule.
+        priority: 1000,
+        condition: {
+          regexFilter: `^${escaped}$`,
+          tabIds: [tabId],
+          resourceTypes: ["main_frame", "sub_frame"],
+        },
+        action: { type: "allow" },
+      },
+    ],
+  });
+}
+
+async function isNativeViewerAllowed(tabId, url) {
+  if (typeof tabId !== "number" || !url) {
+    return false;
+  }
+  const [rule] = await chrome.declarativeNetRequest.getSessionRules({
+    ruleIds: [NATIVE_VIEWER_RULE_BASE + tabId],
+  });
+  return (
+    !!rule && new RegExp(rule.condition.regexFilter).test(url.split("#")[0])
+  );
+}
+
+chrome.tabs.onRemoved.addListener(function (tabId) {
+  chrome.declarativeNetRequest.updateSessionRules({
+    removeRuleIds: [NATIVE_VIEWER_RULE_BASE + tabId],
+  });
 });

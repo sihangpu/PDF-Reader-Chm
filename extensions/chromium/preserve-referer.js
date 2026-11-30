@@ -125,10 +125,17 @@ chrome.runtime.onConnect.addListener(function onReceivePort(port) {
 });
 
 function setStickyReferrer(dnrRequestId, tabId, url, referer, callback) {
-  if (!referer) {
-    unsetStickyReferrer(dnrRequestId);
-    callback();
-    return;
+  // Make the viewer's request for the PDF look like the browser's own request
+  // for the document: navigations do not carry an Origin header, and some
+  // servers (or the security gateways in front of them) treat cross-origin
+  // requests from a chrome-extension:// origin with suspicion.
+  const requestHeaders = [{ operation: "remove", header: "origin" }];
+  if (referer) {
+    requestHeaders.push({
+      operation: "set",
+      header: "referer",
+      value: referer,
+    });
   }
   const rule = {
     id: dnrRequestId,
@@ -141,7 +148,7 @@ function setStickyReferrer(dnrRequestId, tabId, url, referer, callback) {
     },
     action: {
       type: "modifyHeaders",
-      requestHeaders: [{ operation: "set", header: "referer", value: referer }],
+      requestHeaders,
     },
   };
   chrome.declarativeNetRequest.updateSessionRules(

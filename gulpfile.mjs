@@ -345,7 +345,9 @@ function createWebpackConfig(
     (!bundleDefines.TESTING || bundleDefines.COVERAGE) &&
     !disableSourceMaps;
   const isModule = output.library?.type === "module";
-  const isMinified = bundleDefines.MINIFIED;
+  // The Chromium extension is always minified (without changing the output
+  // file names), to reduce the amount of JavaScript to load when opening PDFs.
+  const isMinified = bundleDefines.MINIFIED || bundleDefines.CHROME;
   const skipBabel = bundleDefines.SKIP_BABEL;
 
   const babelExcludeRegExp = [

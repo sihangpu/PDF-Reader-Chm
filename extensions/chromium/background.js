@@ -21,6 +21,5 @@ importScripts(
   "preserve-referer.js",
   "pdfHandler.js",
   "extension-router.js",
-  "suppress-update.js",
-  "telemetry.js"
+  "suppress-update.js"
 );
