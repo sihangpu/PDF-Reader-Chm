@@ -26,18 +26,24 @@ extension card.
 
 ## Changes compared to the stock PDF.js Chromium extension
 
-- **Sites that require cookies or verification**, such as
-  `https://eprint.iacr.org/…pdf` (behind Cloudflare), now open. The viewer runs
-  on the `chrome-extension://` origin and downloads the PDF a second time.
-  Previously that second request left out the site's cookies, so the server
-  sent back its "Just a moment…" HTML page and the viewer failed. Now:
-  - the PDF request includes the site's cookies (`withCredentials`) and no
-    `Origin` header, so it matches the browser's own request;
-  - if loading still fails (401/403/429/503, or the response isn't a PDF), the
-    tab goes back to the original URL. Any verification page then appears
-    normally for you to complete, and afterwards the PDF opens in PDF.js;
-  - if it fails a second time within a minute, the tab opens the file in
-    Chrome's built-in viewer instead of looping, so a PDF is always shown.
+- **Sites behind Cloudflare**, such as `https://eprint.iacr.org/…pdf`, now
+  open in PDF.js. The stock extension downloads the PDF a second time from
+  the `chrome-extension://` origin, and Cloudflare rejects that request with a
+  403 "Just a moment…" page, even after the browser itself loaded the file.
+  Now, when that download fails (401/403/429/503, or the response isn't a
+  PDF), the extension switches that site to **in-page loading**:
+  - PDF links on that site are no longer redirected. Chrome loads the PDF
+    itself, so any verification page appears normally for you to complete.
+  - The content script then reads the PDF from the site's own origin. That is
+    a same-origin request with the site's cookies, usually served straight
+    from Chrome's cache. It hands the bytes to PDF.js, which shows the file in
+    the same tab while the address bar keeps the original URL.
+  - The site is remembered (in `chrome.storage.local`, key `inPageHosts`), so
+    later PDFs from it skip the failed attempt and open in PDF.js directly.
+  - If even the in-page read fails, Chrome's built-in viewer stays visible
+    instead of an error page.
+- The viewer's PDF request includes the site's cookies and no `Origin`
+  header, so it matches the browser's own request more closely.
 - **Faster**: all bundles (viewer, PDF.js core, worker) are minified, so less
   JavaScript is loaded and parsed for each PDF. The background telemetry ping
   and its `alarms` permission are removed.

@@ -242,12 +242,21 @@ function maybeRenderPdfDoc(isNotPOST) {
   // In any case, load the viewer.
   console.log(`Detected PDF via document, opening viewer for ${document.URL}`);
 
+  if (/^https?:/i.test(document.URL)) {
+    renderPdfDocInPage();
+    return;
+  }
+
   // Ideally we would use logic consistent with the DNR logic, like this:
   // location.href = getEmbeddedViewerURL(document.URL);
   // ... unfortunately, this causes Chrome to crash until version 129, fixed by
   // https://chromium.googlesource.com/chromium/src/+/8c42358b2cc549553d939efe7d36515d80563da7%5E%21/
   // Work around this by replacing the body with an iframe of the viewer.
   // Interestingly, Chrome's built-in PDF viewer uses a similar technique.
+  showViewerFrame(getEmbeddedViewerURL(document.URL));
+}
+
+function showViewerFrame(viewerUrl) {
   const shadowRoot = document.body.attachShadow({ mode: "closed" });
   const iframe = document.createElement("iframe");
   iframe.style.position = "absolute";
@@ -256,6 +265,50 @@ function maybeRenderPdfDoc(isNotPOST) {
   iframe.style.width = "100%";
   iframe.style.height = "100%";
   iframe.style.border = "0 none";
-  iframe.src = getEmbeddedViewerURL(document.URL);
+  iframe.src = viewerUrl;
   shadowRoot.append(iframe);
+  return iframe;
+}
+
+// Reads the PDF from within the page (a same-origin request that carries the
+// site's cookies and is typically answered from the HTTP cache, since the
+// browser has just downloaded the file), then passes the bytes to the viewer.
+// This works for sites that refuse requests from the extension's origin, such
+// as sites behind Cloudflare. If reading fails, Chrome's own viewer stays.
+async function renderPdfDocInPage() {
+  const hashIndex = document.URL.indexOf("#");
+  const pdfUrl =
+    hashIndex === -1 ? document.URL : document.URL.slice(0, hashIndex);
+  const hash = hashIndex === -1 ? "" : document.URL.slice(hashIndex);
+  let data;
+  try {
+    const response = await fetch(pdfUrl, {
+      credentials: "include",
+      cache: "force-cache",
+    });
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}`);
+    }
+    data = await response.arrayBuffer();
+  } catch (e) {
+    console.warn(`PDF.js could not read ${pdfUrl} in-page: ${e}`);
+    return;
+  }
+  const viewerOrigin = new URL(VIEWER_URL).origin;
+  const iframe = showViewerFrame(
+    VIEWER_URL + "?inpage=1&file=" + encodeURIComponent(pdfUrl) + hash
+  );
+  window.addEventListener("message", function onMessage(event) {
+    if (
+      event.source !== iframe.contentWindow ||
+      event.origin !== viewerOrigin ||
+      event.data !== "pdfjs-inpage-ready"
+    ) {
+      return;
+    }
+    window.removeEventListener("message", onMessage);
+    iframe.contentWindow.postMessage({ pdfjsInPageData: data }, viewerOrigin, [
+      data,
+    ]);
+  });
 }

@@ -32,11 +32,15 @@ if (typeof PDFJSDev === "undefined" || !PDFJSDev.test("CHROME")) {
   );
 }
 
+let inPageLoading = false;
+
 (function rewriteUrlClosure() {
   // Run this code outside DOMContentLoaded to make sure that the URL
   // is rewritten as soon as possible.
   const queryString = document.location.search.slice(1);
   const m = /(?:^|&)file=([^&]*)/.exec(queryString);
+  // Set by contentscript.js when it provides the PDF data itself.
+  inPageLoading = /(?:^|&)inpage=1(?:&|$)/.test(queryString);
   let defaultUrl = m ? decodeURIComponent(m[1]) : "";
   if (!defaultUrl && queryString.startsWith("DNR:")) {
     // Redirected via DNR, see registerPdfRedirectRule in pdfHandler.js.
@@ -316,16 +320,17 @@ const RECOVERABLE_STATUSES = new Set([0, 401, 403, 407, 429, 503]);
 const RECOVERY_WINDOW_MS = 60000;
 
 /**
- * Called when an http(s) PDF failed to load in the viewer. The extension
- * cannot see the response that the browser received for the original
- * navigation, so the viewer has to request the file again. When that second
- * request is rejected (e.g. because the server serves an interstitial page that
- * the user has to complete first) we hand the URL back to the browser:
- *  1. First failure: navigate to the original URL. If the server serves an
- *     interstitial page, the user sees and completes it in the normal page.
- *     Once the server returns the PDF, the extension takes over again.
- *  2. Repeated failure shortly after: open the PDF in Chrome's built-in viewer
- *     for this tab, so that the user is never left with an unusable page.
+ * Called when an http(s) PDF failed to load in the viewer. The viewer runs on
+ * the chrome-extension:// origin and has to request the file again, and some
+ * servers (e.g. sites behind Cloudflare, such as eprint.iacr.org) reject such
+ * cross-site requests even though the browser's own navigation succeeded.
+ *
+ * In that case we switch the site to "in-page" loading: the background stops
+ * redirecting PDF navigations of that site to the viewer, the browser loads
+ * the PDF itself (showing any interstitial page to the user first), and
+ * contentscript.js then reads the PDF from within the site's own origin (a
+ * same-origin request, usually served from the HTTP cache) and hands the bytes
+ * to the viewer.
  */
 function recoverFromFailedLoad(url, reason) {
   const name = reason?.name;
@@ -335,7 +340,7 @@ function recoverFromFailedLoad(url, reason) {
     (name === "ResponseException" &&
       !reason.missing &&
       RECOVERABLE_STATUSES.has(reason.status));
-  if (!isRecoverable) {
+  if (!isRecoverable || inPageLoading) {
     return;
   }
   const key = "pdfjs-recovery:" + url;
@@ -344,18 +349,43 @@ function recoverFromFailedLoad(url, reason) {
     lastAttempt = +sessionStorage.getItem(key) || 0;
     sessionStorage.setItem(key, String(Date.now()));
   } catch {}
-
-  if (Date.now() - lastAttempt > RECOVERY_WINDOW_MS) {
-    console.warn(`PDF load failed (${reason.message}), retrying via browser.`);
-    location.replace(url + location.hash);
+  if (Date.now() - lastAttempt < RECOVERY_WINDOW_MS) {
+    // We were here moments ago; navigating again would only loop.
     return;
   }
-  console.warn(`PDF load failed again, using the built-in viewer for ${url}`);
-  ChromeCom.request("openNatively", { url }, function (ok) {
-    if (ok) {
-      location.replace(url + location.hash);
+  console.warn(`PDF load failed (${reason.message}), loading it in-page.`);
+  ChromeCom.request("useInPageLoading", { url }, function (ok) {
+    if (!ok) {
+      console.error("Could not enable in-page loading for", url);
     }
+    location.replace(url + location.hash);
   });
+}
+
+/**
+ * In-page loading: the PDF bytes are provided by contentscript.js, which runs
+ * in the parent frame on the PDF's own origin.
+ */
+function loadInPage(url) {
+  let expectedOrigin;
+  try {
+    expectedOrigin = new URL(url).origin;
+  } catch {
+    return;
+  }
+  window.addEventListener("message", function onMessage(event) {
+    const data = event.data?.pdfjsInPageData;
+    if (
+      event.source !== window.parent ||
+      event.origin !== expectedOrigin ||
+      !(data instanceof ArrayBuffer)
+    ) {
+      return;
+    }
+    window.removeEventListener("message", onMessage);
+    viewerApp.open({ data: new Uint8Array(data), url, originalUrl: url });
+  });
+  window.parent.postMessage("pdfjs-inpage-ready", expectedOrigin);
 }
 
 /**
@@ -473,6 +503,10 @@ class Preferences extends BasePreferences {
 
 class ExternalServices extends BaseExternalServices {
   initPassiveLoading() {
+    if (inPageLoading) {
+      loadInPage(AppOptions.get("defaultUrl"));
+      return;
+    }
     ChromeCom.resolvePDFFile(
       AppOptions.get("defaultUrl"),
       function (url, length, originalUrl) {

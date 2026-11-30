@@ -37,6 +37,7 @@ chrome.storage.session.get({ hasPdfRedirector: false }, async items => {
     });
   }
   await registerPdfRedirectRule();
+  await registerInPageHostRules();
 
   // Only set the flag in the end, so that we know for sure that all
   // asynchronous initialization logic has run. If not, then we will run the
@@ -361,24 +362,14 @@ chrome.runtime.onMessage.addListener(function (message, sender, sendResponse) {
     return undefined;
   }
   if (message && message.action === "canRequestBody") {
-    const tabId = sender.tab.id;
-    if (!canRequestBody(tabId, sender.frameId)) {
-      sendResponse(false);
-      return undefined;
-    }
-    // Respond false if the user was sent to Chrome's built-in viewer for this
-    // URL by allowNativeViewerInTab, so that contentscript.js leaves it alone.
-    isNativeViewerAllowed(tabId, sender.url).then(
-      allowed => sendResponse(!allowed),
-      () => sendResponse(true)
-    );
-    return true;
+    sendResponse(canRequestBody(sender.tab.id, sender.frameId));
+    return undefined;
   }
-  if (message && message.action === "openNatively") {
-    allowNativeViewerInTab(sender.tab?.id, message.data?.url).then(
+  if (message && message.action === "useInPageLoading") {
+    enableInPageLoading(message.data?.url).then(
       () => sendResponse(true),
       e => {
-        console.error("Failed to allow the native PDF viewer:", e);
+        console.error("Failed to enable in-page loading:", e);
         sendResponse(false);
       }
     );
@@ -387,52 +378,46 @@ chrome.runtime.onMessage.addListener(function (message, sender, sendResponse) {
   return undefined;
 });
 
-// Session rule IDs used by allowNativeViewerInTab are NATIVE_VIEWER_RULE_BASE +
-// tabId. preserve-referer.js uses random IDs, so a collision is very unlikely.
-var NATIVE_VIEWER_RULE_BASE = 0x40000000;
+// Sites whose PDFs cannot be fetched by the viewer itself (e.g. because they
+// are behind Cloudflare and reject requests from the extension's origin). For
+// these sites PDF navigations are not redirected to the viewer; instead the
+// browser loads the PDF and contentscript.js passes the bytes to the viewer
+// (see renderPdfDocInPage). The list is kept in chrome.storage.local.
+var IN_PAGE_RULE_ID_BASE = 1000;
 
-/**
- * Lets the given URL be handled by Chrome's built-in PDF viewer in one tab.
- * Used as a last resort when the PDF cannot be fetched by the extension.
- */
-async function allowNativeViewerInTab(tabId, url) {
-  if (typeof tabId !== "number" || tabId < 0 || !/^https?:/i.test(url || "")) {
-    throw new Error("Invalid openNatively request.");
-  }
-  const id = NATIVE_VIEWER_RULE_BASE + tabId;
-  const escaped = url.split("#")[0].replaceAll(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  await chrome.declarativeNetRequest.updateSessionRules({
-    removeRuleIds: [id],
-    addRules: [
-      {
-        id,
-        // Higher than every rule registered by registerPdfRedirectRule.
-        priority: 1000,
-        condition: {
-          regexFilter: `^${escaped}$`,
-          tabIds: [tabId],
-          resourceTypes: ["main_frame", "sub_frame"],
-        },
-        action: { type: "allow" },
-      },
-    ],
+function getInPageHostRules(hosts) {
+  return hosts.map((host, i) => ({
+    id: IN_PAGE_RULE_ID_BASE + i,
+    // Higher than every rule registered by registerPdfRedirectRule.
+    priority: 100,
+    condition: {
+      requestDomains: [host],
+      resourceTypes: ["main_frame", "sub_frame"],
+    },
+    action: { type: "allow" },
+  }));
+}
+
+async function registerInPageHostRules() {
+  const { inPageHosts = [] } = await chrome.storage.local.get("inPageHosts");
+  await chrome.declarativeNetRequest.updateDynamicRules({
+    addRules: getInPageHostRules(inPageHosts),
   });
 }
 
-async function isNativeViewerAllowed(tabId, url) {
-  if (typeof tabId !== "number" || !url) {
-    return false;
+async function enableInPageLoading(url) {
+  const { protocol, hostname } = new URL(url);
+  if (!/^https?:$/.test(protocol) || !hostname) {
+    throw new Error(`Invalid URL for in-page loading: ${url}`);
   }
-  const [rule] = await chrome.declarativeNetRequest.getSessionRules({
-    ruleIds: [NATIVE_VIEWER_RULE_BASE + tabId],
+  const { inPageHosts = [] } = await chrome.storage.local.get("inPageHosts");
+  if (!inPageHosts.includes(hostname)) {
+    inPageHosts.push(hostname);
+    await chrome.storage.local.set({ inPageHosts });
+  }
+  const rules = getInPageHostRules(inPageHosts);
+  await chrome.declarativeNetRequest.updateDynamicRules({
+    removeRuleIds: rules.map(r => r.id),
+    addRules: rules,
   });
-  return (
-    !!rule && new RegExp(rule.condition.regexFilter).test(url.split("#")[0])
-  );
 }
-
-chrome.tabs.onRemoved.addListener(function (tabId) {
-  chrome.declarativeNetRequest.updateSessionRules({
-    removeRuleIds: [NATIVE_VIEWER_RULE_BASE + tabId],
-  });
-});
