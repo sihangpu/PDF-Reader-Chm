@@ -2,12 +2,13 @@
   "minimum_chrome_version": "103",
   "manifest_version": 3,
   "name": "PDF.js Reader",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA0Bev/aiP+YkHAuDNFC/ozNduYmcbwvLCKKCCn7CTkxymQem3qYAvy6fzjdauxvMRgKqxA/U9NcPR/Hob0MgrstKk7cesMaRT7TeztEIqF8ZfgLcyW698c9IyjsAP0gdhVVCRa3ywMOjr1FbjCC8AiswEzBzvC3SFCx+S64vhLNaR9zgZuwZTgwSyOVk2uKBqYtZaW8Ia9Hoxhq0IjMs9IvL5HJxiPV4u9t+QNu3sPhZp9phH4gp0oS8kvc1amnFxbANgTqzB0FYRcRH7+qCHKdAx4A7bbKN4dlGhWLZctuRcN1V5wWLQ0lzX4vc9g3DzrRyQ/pPZ+lJtvHnWR/HjEQIDAQAB",
   "version": "PDFJSSCRIPT_VERSION",
   "description": "Fast PDF viewer powered by Mozilla PDF.js. Works with web and local PDF files.",
   "icons": {
-    "128": "icon128.png",
+    "16": "icon16.png",
     "48": "icon48.png",
-    "16": "icon16.png"
+    "128": "icon128.png"
   },
   "permissions": [
     "declarativeNetRequestWithHostAccess",
@@ -16,14 +17,24 @@
     "webNavigation",
     "storage"
   ],
-  "host_permissions": ["<all_urls>"],
+  "host_permissions": [
+    "<all_urls>"
+  ],
   "content_scripts": [
     {
-      "matches": ["http://*/*", "https://*/*", "file://*/*"],
+      "matches": [
+        "http://*/*",
+        "https://*/*",
+        "file://*/*"
+      ],
       "run_at": "document_start",
       "all_frames": true,
-      "css": ["contentstyle.css"],
-      "js": ["contentscript.js"]
+      "css": [
+        "contentstyle.css"
+      ],
+      "js": [
+        "contentscript.js"
+      ]
     }
   ],
   "content_security_policy": {
@@ -53,8 +64,12 @@
         "filesystem:/*",
         "drive:*"
       ],
-      "matches": ["<all_urls>"],
-      "extension_ids": ["*"]
+      "matches": [
+        "<all_urls>"
+      ],
+      "extension_ids": [
+        "*"
+      ]
     }
   ]
 }

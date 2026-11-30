@@ -3,26 +3,38 @@
 A Chrome extension that opens PDF files in Mozilla's PDF.js viewer, the same
 viewer Firefox uses. It works for PDFs on the web and for local files.
 
-## Build
+## Build & Pack
 
 ```bash
 npm ci
-npx gulp chromium
+npx gulp chromium       # unpacked folder in build/chromium/
+npx gulp chromium-zip   # builds + creates build/pdf-reader-chrome.zip
 ```
 
-The unpacked extension is written to `build/chromium/`.
+## Install & Use Across Devices
 
-## Install
-
-1. Open `chrome://extensions` and turn on **Developer mode** (top right).
-2. Click **Load unpacked** and choose the `build/chromium/` directory.
+1. Copy `build/pdf-reader-chrome.zip` to each device (via cloud drive, GitHub
+   Releases, etc.) and unzip it into a permanent folder.
+2. Open `chrome://extensions`, turn on **Developer mode** (top right), click
+   **Load unpacked**, and select the unzipped folder.
 3. **Local files:** click **Details** on the extension and turn on
-   **Allow access to file URLs**. After that, `file:///…/*.pdf` files (for
-   example ones you drag into Chrome) open in PDF.js. Until it's on, the viewer
-   shows a short guide and a file picker as a fallback.
+   **Allow access to file URLs** (once per device). After that, `file:///…/*.pdf`
+   files open in PDF.js.
 
-To update, run `npx gulp chromium` again and click the reload icon on the
-extension card.
+`manifest.json` includes a fixed public `"key"`, so every device gets the same
+extension ID (`cgcggpkeoaomnhdbblifpfajbeolhmok`) and syncs your PDF.js
+preferences through your Chrome profile (`chrome.storage.sync`).
+
+To update on a device, replace the unzipped folder with the new build and click
+the reload icon on the extension card in `chrome://extensions`.
+
+## Customize Name or Extension ID
+
+- **Name:** edit `"name"` in `extensions/chromium/manifest.json` and rebuild.
+- **Extension ID:** replace `"key"` in `extensions/chromium/manifest.json` with
+  a newly generated base64 DER RSA public key (e.g.
+  `openssl genrsa 2048 | openssl rsa -pubout -outform DER | openssl base64 -A`)
+  and rebuild.
 
 ## Changes compared to the stock PDF.js Chromium extension
 

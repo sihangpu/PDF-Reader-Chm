@@ -2294,6 +2294,17 @@ gulp.task(
   )
 );
 
+gulp.task(
+  "chromium-zip",
+  gulp.series("chromium", function zipChromium() {
+    console.log("\n### Packaging Chromium extension zip");
+    return gulp
+      .src(CHROMIUM_DIR + "**/*", { base: CHROMIUM_DIR, encoding: false })
+      .pipe(zip("pdf-reader-chrome.zip"))
+      .pipe(gulp.dest(BUILD_DIR));
+  })
+);
+
 gulp.task("jsdoc", function (done) {
   console.log("\n### Generating documentation (JSDoc)");
 
